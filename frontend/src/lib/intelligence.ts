@@ -91,6 +91,11 @@ export async function currentUser(): Promise<SessionUser> {
   return authedJson<SessionUser>('/api/auth/me', {}, 'Not signed in')
 }
 
+export async function signOut(): Promise<void> {
+  const response = await fetch(apiUrl('/api/auth/logout'), { method: 'POST', credentials: 'include', headers: { 'x-csrf-token': csrfToken() } })
+  if (!response.ok && response.status !== 204) throw new Error('Sign out failed. Please try again.')
+}
+
 export async function sessionStatus(): Promise<SavedConversation[]> {
   await currentUser()
   return listSavedConversations()

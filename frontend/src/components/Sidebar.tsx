@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react'
+import { LogOut } from 'lucide-react'
 import { Conversation, SessionUser } from '../types'
 import { Icon } from './Icon'
 import { Logo } from './Logo'
@@ -12,11 +13,13 @@ type Props = {
   onRename: (id: string) => void
   onDelete: (id: string) => void
   onSettings: () => void
+  onSignOut: () => void
   onClose?: () => void
 }
 
-export function Sidebar({ conversations, activeId, user, onSelect, onNew, onRename, onDelete, onSettings, onClose }: Props) {
+export function Sidebar({ conversations, activeId, user, onSelect, onNew, onRename, onDelete, onSettings, onSignOut, onClose }: Props) {
   const [query, setQuery] = useState('')
+  const [profileOpen, setProfileOpen] = useState(false)
   const filtered = useMemo(() => conversations.filter((item) => item.title.toLowerCase().includes(query.toLowerCase())), [conversations, query])
   const groups = ['Today', 'Yesterday', 'Earlier'] as const
 
@@ -65,7 +68,17 @@ export function Sidebar({ conversations, activeId, user, onSelect, onNew, onRena
         </div>
         <button className="sidebar-link" onClick={onSettings}><Icon name="settings" size={17} /> Settings</button>
         <button className="sidebar-link" onClick={() => window.alert('Help center opened in a new tab.') }><Icon name="help" size={17} /> Help center <span className="external-arrow">↗</span></button>
-        <div className="profile-row"><div className="avatar">{(user?.username || user?.displayName || '?').slice(0, 2).toUpperCase()}</div><div><strong>{user?.username || user?.displayName || 'Guest'}</strong><span>{user?.email || ''}</span></div><button className="icon-button" aria-label="Profile options"><Icon name="more" size={17} /></button></div>
+        <div className="profile-row" style={{ position: 'relative' }}>
+          <div className="avatar">{(user?.username || user?.displayName || '?').slice(0, 2).toUpperCase()}</div>
+          <div><strong>{user?.username || user?.displayName || 'Guest'}</strong><span>{user?.email || ''}</span></div>
+          <button className="icon-button" aria-label="Profile options" aria-expanded={profileOpen} onClick={() => setProfileOpen(!profileOpen)}><Icon name="more" size={17} /></button>
+          {profileOpen && (
+            <div className="profile-menu" role="menu">
+              <button role="menuitem" onClick={() => { setProfileOpen(false); onSettings() }}><Icon name="settings" size={14} /> Settings</button>
+              <button role="menuitem" className="profile-menu-signout" onClick={() => { setProfileOpen(false); onSignOut() }}><LogOut size={14} /> Log out</button>
+            </div>
+          )}
+        </div>
       </div>
     </aside>
   )
