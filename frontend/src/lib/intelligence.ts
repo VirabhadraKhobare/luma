@@ -39,6 +39,36 @@ export function messageFromAssistant(content: string, id = `assistant-${Date.now
 
 export type SavedConversation = { id: string; title: string; updated_at: string }
 
+export type SavedMessage = { role: string; content: string; created_at: string }
+
+export type SavedConversationDetail = { id: string; title: string; messages: SavedMessage[] }
+
+export async function getConversation(id: string): Promise<SavedConversationDetail> {
+  const response = await fetch(apiUrl(`/api/conversations/${encodeURIComponent(id)}/messages`), { credentials: 'include' })
+  if (!response.ok) throw new Error('Unable to load this conversation')
+  const result = await response.json() as { data?: SavedConversationDetail }
+  if (!result.data) throw new Error('Unable to load this conversation')
+  return result.data
+}
+
+export async function renameConversation(id: string, title: string): Promise<SavedConversation | undefined> {
+  const response = await fetch(apiUrl(`/api/conversations/${encodeURIComponent(id)}`), { method: 'PATCH', credentials: 'include', headers: { 'content-type': 'application/json', 'x-csrf-token': csrfToken() }, body: JSON.stringify({ title }) })
+  if (!response.ok) throw new Error('Unable to rename this conversation')
+  const result = await response.json() as { data?: SavedConversation }
+  return result.data
+}
+
+export async function deleteConversation(id: string): Promise<void> {
+  const response = await fetch(apiUrl(`/api/conversations/${encodeURIComponent(id)}`), { method: 'DELETE', credentials: 'include', headers: { 'x-csrf-token': csrfToken() } })
+  if (!response.ok) throw new Error('Unable to delete this conversation')
+}
+
+export async function sessionStatus(): Promise<SavedConversation[]> {
+  const me = await fetch(apiUrl('/api/auth/me'), { credentials: 'include' })
+  if (!me.ok) throw new Error('Not signed in')
+  return listSavedConversations()
+}
+
 export async function listSavedConversations(): Promise<SavedConversation[]> {
   const response = await fetch(apiUrl('/api/conversations'), { credentials: 'include' })
   if (!response.ok) throw new Error('Unable to load saved conversations')

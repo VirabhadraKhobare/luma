@@ -19,7 +19,10 @@ export const config = {
   databaseSsl: process.env.DATABASE_SSL === 'true',
   sessionSecret: process.env.NODE_ENV === 'production' ? required('SESSION_SECRET') : process.env.SESSION_SECRET || 'development-only-session-secret-change-me',
   cookieSecure: process.env.COOKIE_SECURE === 'true',
-  cookieSameSite: process.env.COOKIE_SAME_SITE || 'lax',
+  // Cross-site deployments (frontend on Vercel, API on Render) need
+  // SameSite=None, which browsers only accept together with Secure cookies.
+  cookieSameSite: process.env.COOKIE_SAME_SITE || (process.env.COOKIE_SECURE === 'true' ? 'none' : 'lax'),
+  // Comma-separated list; the first entry is the default for redirects.
   allowedOrigin: process.env.ALLOWED_ORIGIN || 'http://localhost:5173',
   maxBodyBytes: Number(process.env.MAX_BODY_BYTES || 1048576),
   rateLimitPerMinute: Number(process.env.RATE_LIMIT_PER_MINUTE || 30),

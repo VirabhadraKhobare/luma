@@ -15,9 +15,12 @@ const jsonHeaders = { 'content-type': 'application/json; charset=utf-8', 'cache-
 
 function securityHeaders(request: IncomingMessage) {
   const origin = request.headers.origin
+  const allowedOrigins = config.allowedOrigin.split(',').map((item) => item.trim()).filter(Boolean)
   return {
     ...jsonHeaders,
-    'access-control-allow-origin': origin === config.allowedOrigin ? config.allowedOrigin : config.allowedOrigin,
+    // Echo back the request origin when it is on the allowlist, so multiple
+    // deployed environments (e.g. Vercel preview and production) can coexist.
+    'access-control-allow-origin': origin && allowedOrigins.includes(origin) ? origin : allowedOrigins[0] || '',
     'access-control-allow-credentials': 'true',
     'access-control-allow-headers': 'content-type, x-csrf-token, idempotency-key',
     'access-control-allow-methods': 'GET, POST, PATCH, DELETE, OPTIONS',
@@ -155,6 +158,33 @@ async function handle(request: IncomingMessage, response: ServerResponse) {
       const conversations = await userQuery(context.userId, 'SELECT id, title, updated_at FROM conversations WHERE user_id=$1 AND archived_at IS NULL ORDER BY updated_at DESC LIMIT 100', [context.userId])
       writeJson(request, response, 200, { data: conversations.rows }); return
     }
+    if (request.method === 'GET' && request.url?.startsWith('/api/conversations/') && request.url.endsWith('/messages')) {
+      const context = await authenticate(request)
+      const conversationId = request.url.split('/')[3] as string
+      const conversation = await userQuery<{ id: string; title: string }>(context.userId, 'SELECT id, title FROM conversations WHERE id=$1 AND archived_at IS NULL', [conversationId])
+      if (!conversation.rows[0]) throw new Error('Conversation was not found')
+      const messages = await userQuery<{ role: string; content: string; created_at: string }>(context.userId, 'SELECT role, content, created_at FROM messages WHERE conversation_id=$1 ORDER BY sequence', [conversationId])
+      writeJson(request, response, 200, { data: { id: conversation.rows[0].id, title: conversation.rows[0].title, messages: messages.rows } }); return
+    }
+    if (request.method === 'PATCH' && request.url?.startsWith('/api/conversations/')) {
+      const context = await authenticate(request)
+      const conversationId = request.url.split('/')[3] as string
+      const input = await body(request) as { title?: unknown }
+      const title = typeof input.title === 'string' ? input.title.trim().slice(0, 200) : ''
+      if (!title) throw new Error('A non-empty title is required')
+      const updated = await userQuery<{ id: string; title: string; updated_at: string }>(context.userId, "UPDATE conversations SET title=$1, updated_at=now() WHERE id=$2 AND archived_at IS NULL RETURNING id, title, updated_at", [title, conversationId])
+      if (!updated.rows[0]) throw new Error('Conversation was not found')
+      await audit(context.userId, request, 'conversation.renamed', 'conversation', conversationId)
+      writeJson(request, response, 200, { data: updated.rows[0] }); return
+    }
+    if (request.method === 'DELETE' && request.url?.startsWith('/api/conversations/')) {
+      const context = await authenticate(request)
+      const conversationId = request.url.split('/')[3] as string
+      const deleted = await userQuery<{ id: string }>(context.userId, 'UPDATE conversations SET archived_at=now() WHERE id=$1 AND archived_at IS NULL RETURNING id', [conversationId])
+      if (!deleted.rows[0]) throw new Error('Conversation was not found')
+      await audit(context.userId, request, 'conversation.deleted', 'conversation', conversationId)
+      writeJson(request, response, 204, null); return
+    }
     if (request.method === 'POST' && request.url === '/api/chat') { await handleChat(request, response); return }
     if (request.method === 'POST' && request.url === '/api/calculate') { const context = await authenticate(request); enforceRateLimit(context.userId); const input = await body(request); writeJson(request, response, 200, { data: calculate(String((input as { expression?: unknown }).expression || '')) }); return }
     if (request.method === 'POST' && request.url === '/api/documents') {
@@ -202,6 +232,14 @@ async function handle(request: IncomingMessage, response: ServerResponse) {
 async function start() {
   if (config.nodeEnv === 'production' && (!config.databaseUrl || config.sessionSecret.length < 32 || !config.cookieSecure)) throw new Error('Production requires DATABASE_URL, SESSION_SECRET of at least 32 characters, and COOKIE_SECURE=true')
   await migrate()
-  createServer(handle).listen(config.port, () => console.log(JSON.stringify({ event: 'server_started', port: config.port, databaseConfigured: Boolean(pool), providerConfigured: Boolean(provider) })))
+  const server = createServer(handle)
+  server.on('error', (error: NodeJS.ErrnoException) => {
+    if (error.code === 'EADDRINUSE') {
+      console.error(JSON.stringify({ event: 'port_in_use', port: config.port, hint: `Port ${config.port} is already serving Luma — check http://localhost:${config.port}/health/live first, or stop the other instance (Get-Process node | Stop-Process -Force).` }))
+      process.exit(0)
+    }
+    throw error
+  })
+  server.listen(config.port, () => console.log(JSON.stringify({ event: 'server_started', port: config.port, databaseConfigured: Boolean(pool), providerConfigured: Boolean(provider) })))
 }
 start().catch((error) => { console.error(JSON.stringify({ event: 'startup_failed', error: error instanceof Error ? error.message : 'unknown' })); process.exitCode = 1 })

@@ -5,7 +5,9 @@ import { Pool, type PoolClient, type QueryResultRow } from 'pg'
 import { config } from './config'
 
 export const pool = config.databaseUrl ? new Pool({
-  connectionString: config.databaseUrl,
+  // uselibpqcompat=true keeps current SSL semantics and silences the
+  // pg-connection-string v3 deprecation warning about sslmode aliases.
+  connectionString: config.databaseUrl.includes('uselibpqcompat') ? config.databaseUrl : `${config.databaseUrl}${config.databaseUrl.includes('?') ? '&' : '?'}uselibpqcompat=true`,
   ssl: config.databaseSsl ? { rejectUnauthorized: true } : undefined,
   max: 10,
   connectionTimeoutMillis: 5000,

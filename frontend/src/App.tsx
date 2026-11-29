@@ -6,7 +6,7 @@ import { Logo } from './components/Logo'
 import { MarkdownMessage } from './components/MarkdownMessage'
 import { Settings } from './components/Settings'
 import { Sidebar } from './components/Sidebar'
-import { listSavedConversations, streamAssistant } from './lib/intelligence'
+import { deleteConversation, getConversation, listSavedConversations, renameConversation, sessionStatus, streamAssistant } from './lib/intelligence'
 import { apiUrl } from './lib/api'
 import type { AuthMode, Conversation, Message, Screen, Theme } from './types'
 
@@ -36,15 +36,34 @@ function App() {
   const [intelligenceError, setIntelligenceError] = useState<string | null>(null)
 
   useEffect(() => { document.documentElement.dataset.theme = theme }, [theme])
+  const loadConversations = (openChat: boolean) => listSavedConversations().then((saved) => {
+    const mapped: Conversation[] = saved.map((item) => {
+      const updated = new Date(item.updated_at)
+      const today = new Date()
+      const isToday = updated.toDateString() === today.toDateString()
+      const isThisYear = updated.getFullYear() === today.getFullYear()
+      const date = isToday
+        ? updated.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+        : isThisYear
+          ? updated.toLocaleDateString([], { month: 'short', day: 'numeric' })
+          : updated.toLocaleDateString([], { year: 'numeric', month: 'short', day: 'numeric' })
+      return { id: item.id, title: item.title, date, group: isToday ? 'Today' as const : isThisYear ? 'Yesterday' as const : 'Earlier' as const }
+    })
+    setConversations(mapped)
+    if (openChat && mapped.length) { setActiveId(mapped[0].id); setMessages([]); setScreen('chat') }
+    else if (openChat) startNewChat()
+    return mapped
+  })
   useEffect(() => {
     if (new URLSearchParams(window.location.search).get('auth') !== 'success') return
-    void listSavedConversations().then((saved) => {
-      setConversations(saved.map((item) => ({ id: item.id, title: item.title, date: new Date(item.updated_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }), group: 'Today' as const })))
-      setScreen('chat')
-      setSidebarOpen(true)
-      window.history.replaceState({}, '', window.location.pathname)
-    }).catch(() => { window.history.replaceState({}, '', window.location.pathname) })
+    window.history.replaceState({}, '', window.location.pathname)
+    void loadConversations(true).catch(() => setScreen('landing'))
   }, [])
+  useEffect(() => {
+    // Existing session: keep the user on their own home page with live data.
+    if (screen !== 'landing') return
+    void sessionStatus().then(() => loadConversations(true)).catch(() => setConversations([]))
+  }, [screen])
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') { event.preventDefault(); startNewChat() }
@@ -55,6 +74,13 @@ function App() {
   })
   const activeConversation = useMemo(() => conversations.find((item) => item.id === activeId), [activeId, conversations])
   const startNewChat = () => { setActiveId('new'); setMessages([]); setScreen('chat'); setSidebarOpen(false) }
+  const openConversation = (id: string) => {
+    setActiveId(id); setSidebarOpen(false); setIntelligenceError(null)
+    setMessages([]); setScreen('chat')
+    void getConversation(id).then((detail) => {
+      setMessages(detail.messages.map((item, index) => ({ id: `${id}-${index}`, role: item.role === 'user' ? 'user' as const : 'assistant' as const, content: item.content, time: 'Now' })))
+    }).catch((error: unknown) => setIntelligenceError(error instanceof Error ? error.message : 'Could not load this conversation'))
+  }
   const sendMessage = (text: string) => {
     setScreen('chat'); setIsThinking(true); setIntelligenceError(null)
     const userMessage = { id: `u-${Date.now()}`, role: 'user' as const, content: text, time: 'Now' }
@@ -68,28 +94,31 @@ function App() {
     }).catch((error: unknown) => {
       setMessages((current) => current.filter((message) => message.id !== assistantId))
       setIntelligenceError(error instanceof Error ? error.message : 'The intelligence service failed.')
-    }).finally(() => setIsThinking(false))
+    }).finally(() => {
+      setIsThinking(false)
+      void loadConversations(false).catch(() => undefined)
+    })
   }
   const rename = (id: string) => {
     const current = conversations.find((item) => item.id === id)
     const next = window.prompt('Rename conversation', current?.title)
-    if (next?.trim()) setConversations((items) => items.map((item) => item.id === id ? { ...item, title: next.trim() } : item))
+    if (next?.trim()) void renameConversation(id, next.trim()).then(() => loadConversations(false)).catch((error: unknown) => setIntelligenceError(error instanceof Error ? error.message : 'Rename failed'))
   }
-  const remove = (id: string) => { if (window.confirm('Delete this conversation?')) { setConversations((items) => items.filter((item) => item.id !== id)); if (activeId === id) startNewChat() } }
+  const remove = (id: string) => { if (window.confirm('Delete this conversation?')) void deleteConversation(id).then(() => { setConversations((items) => items.filter((item) => item.id !== id)); if (activeId === id) startNewChat() }).catch((error: unknown) => setIntelligenceError(error instanceof Error ? error.message : 'Delete failed')) }
   if (screen === 'landing') return <Landing onStart={() => { setScreen('auth'); setAuthMode('signup') }} onSignIn={() => { setScreen('auth'); setAuthMode('login') }} onDemo={() => setScreen('chat')} />
   if (screen === 'auth') return <Auth mode={authMode} onModeChange={setAuthMode} onGoogle={() => { window.location.href = apiUrl('/api/auth/google') }} onSuccess={async (email: string, password: string) => {
     const route = authMode === 'signup' ? '/api/auth/register' : authMode === 'login' ? '/api/auth/login' : null
     if (!route) throw new Error('Password recovery is not connected yet. Configure the account recovery service before enabling this flow.')
     const response = await fetch(apiUrl(route), { method: 'POST', credentials: 'include', headers: { 'content-type': 'application/json' }, body: JSON.stringify(authMode === 'signup' ? { email, password, displayName: email.split('@')[0] } : { email, password }) })
     if (!response.ok) { const result = await response.json().catch(() => ({})) as { error?: { message?: string } }; throw new Error(result.error?.message || 'Authentication request failed') }
-    const saved = await listSavedConversations()
-    setConversations(saved.map((item) => ({ id: item.id, title: item.title, date: new Date(item.updated_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }), group: 'Today' as const })))
+    const mapped = await loadConversations(false)
+    if (mapped.length) { setActiveId(mapped[0].id) } else { startNewChat() }
     setScreen('chat'); setSidebarOpen(true)
   }} onBack={() => setScreen('landing')} />
   if (screen === 'settings') return <Settings onBack={() => setScreen('chat')} theme={theme} onThemeChange={setTheme} />
   return (
     <div className="app-shell">
-      {sidebarOpen && <Sidebar conversations={conversations} activeId={activeId} onSelect={(id) => { setActiveId(id); setMessages(id === 'c1' ? initialMessages : []); setSidebarOpen(false) }} onNew={startNewChat} onRename={rename} onDelete={remove} onSettings={() => setScreen('settings')} onClose={() => setSidebarOpen(false)} />}
+      {sidebarOpen && <Sidebar conversations={conversations} activeId={activeId} onSelect={openConversation} onNew={startNewChat} onRename={rename} onDelete={remove} onSettings={() => setScreen('settings')} onClose={() => setSidebarOpen(false)} />}
       <main className="chat-shell">
         <header className="chat-header"><button className="icon-button menu-toggle" onClick={() => setSidebarOpen(!sidebarOpen)} aria-label={sidebarOpen ? 'Hide sidebar' : 'Show sidebar'}><Icon name={sidebarOpen ? 'panel-close' : 'panel-open'} /></button><button className="model-selector" onClick={() => setShowModelMenu(!showModelMenu)}><span className="model-orb"><Icon name="sparkles" size={14} /></span>{model}<Icon name="chevron-down" size={15} /></button>{showModelMenu && <div className="model-menu">{['Luma Balanced', 'Luma Fast', 'Luma Deep'].map((item) => <button key={item} onClick={() => { setModel(item); setShowModelMenu(false) }}><span className="model-menu-icon"><Icon name={item === 'Luma Fast' ? 'zap' : item === 'Luma Deep' ? 'lightbulb' : 'sparkles'} size={15} /></span><span><strong>{item}</strong><small>{item === 'Luma Fast' ? 'Quick answers, everyday work' : item === 'Luma Deep' ? 'Complex reasoning and analysis' : 'Balanced speed and quality'}</small></span>{model === item && <Icon name="check" size={15} />}</button>)}</div>}<div className="header-actions"><button className="icon-button" onClick={() => window.alert('Share link copied to clipboard.')} aria-label="Share conversation"><Icon name="link" size={17} /></button><button className="icon-button" onClick={() => window.alert('More conversation actions opened.')} aria-label="More actions"><Icon name="more" size={18} /></button></div></header>
         <div className="chat-scroll">
