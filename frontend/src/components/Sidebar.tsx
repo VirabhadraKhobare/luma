@@ -1,5 +1,5 @@
-import { useMemo, useState } from 'react'
-import { LogOut } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { LogOut, Settings as SettingsIcon } from 'lucide-react'
 import { Conversation, SessionUser } from '../types'
 import { Icon } from './Icon'
 import { Logo } from './Logo'
@@ -20,6 +20,19 @@ type Props = {
 export function Sidebar({ conversations, activeId, user, onSelect, onNew, onRename, onDelete, onSettings, onSignOut, onClose }: Props) {
   const [query, setQuery] = useState('')
   const [profileOpen, setProfileOpen] = useState(false)
+  const profileRef = useRef<HTMLDivElement>(null)
+
+  // Close the drop-up when clicking anywhere else or pressing Escape.
+  useEffect(() => {
+    if (!profileOpen) return
+    const onClick = (event: MouseEvent) => {
+      if (profileRef.current && !profileRef.current.contains(event.target as Node)) setProfileOpen(false)
+    }
+    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') setProfileOpen(false) }
+    document.addEventListener('mousedown', onClick)
+    document.addEventListener('keydown', onKey)
+    return () => { document.removeEventListener('mousedown', onClick); document.removeEventListener('keydown', onKey) }
+  }, [profileOpen])
   const filtered = useMemo(() => conversations.filter((item) => item.title.toLowerCase().includes(query.toLowerCase())), [conversations, query])
   const groups = ['Today', 'Yesterday', 'Earlier'] as const
 
@@ -68,14 +81,32 @@ export function Sidebar({ conversations, activeId, user, onSelect, onNew, onRena
         </div>
         <button className="sidebar-link" onClick={onSettings}><Icon name="settings" size={17} /> Settings</button>
         <button className="sidebar-link" onClick={() => window.alert('Help center opened in a new tab.') }><Icon name="help" size={17} /> Help center <span className="external-arrow">↗</span></button>
-        <div className="profile-row" style={{ position: 'relative' }}>
-          <div className="avatar">{(user?.username || user?.displayName || '?').slice(0, 2).toUpperCase()}</div>
-          <div><strong>{user?.username || user?.displayName || 'Guest'}</strong><span>{user?.email || ''}</span></div>
-          <button className="icon-button" aria-label="Profile options" aria-expanded={profileOpen} onClick={() => setProfileOpen(!profileOpen)}><Icon name="more" size={17} /></button>
+        <div className="profile-row" ref={profileRef}>
+          <button
+            className={`profile-trigger ${profileOpen ? 'open' : ''}`}
+            aria-haspopup="menu"
+            aria-expanded={profileOpen}
+            aria-label="Account menu"
+            onClick={() => setProfileOpen(!profileOpen)}
+          >
+            <span className="avatar">{(user?.username || user?.displayName || '?').slice(0, 2).toUpperCase()}</span>
+            <span className="profile-meta"><strong>{user?.username || user?.displayName || 'Guest'}</strong><small>{user?.email || ''}</small></span>
+            <span className="profile-chevron"><Icon name="chevron-down" size={14} /></span>
+          </button>
           {profileOpen && (
-            <div className="profile-menu" role="menu">
-              <button role="menuitem" onClick={() => { setProfileOpen(false); onSettings() }}><Icon name="settings" size={14} /> Settings</button>
-              <button role="menuitem" className="profile-menu-signout" onClick={() => { setProfileOpen(false); onSignOut() }}><LogOut size={14} /> Log out</button>
+            <div className="profile-menu" role="menu" aria-label="Account options">
+              <div className="profile-menu-header">
+                <span className="avatar">{(user?.username || user?.displayName || '?').slice(0, 2).toUpperCase()}</span>
+                <div><strong>{user?.username || user?.displayName || 'Guest'}</strong><small>{user?.email || ''}</small></div>
+              </div>
+              <div className="profile-menu-divider" role="separator" />
+              <button role="menuitem" className="profile-menu-item" onClick={() => { setProfileOpen(false); onSettings() }}>
+                <SettingsIcon size={15} /> <span>Settings</span>
+              </button>
+              <div className="profile-menu-divider" role="separator" />
+              <button role="menuitem" className="profile-menu-item profile-menu-signout" onClick={() => { setProfileOpen(false); onSignOut() }}>
+                <LogOut size={15} /> <span>Log out</span>
+              </button>
             </div>
           )}
         </div>
