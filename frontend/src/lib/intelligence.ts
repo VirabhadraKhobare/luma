@@ -85,8 +85,14 @@ export async function deleteConversation(id: string): Promise<void> {
   }
 }
 
+export type SessionUser = { id: string; email: string; username: string | null; displayName: string; role: string }
+
+export async function currentUser(): Promise<SessionUser> {
+  return authedJson<SessionUser>('/api/auth/me', {}, 'Not signed in')
+}
+
 export async function sessionStatus(): Promise<SavedConversation[]> {
-  await authedJson<unknown>('/api/auth/me', {}, 'Not signed in')
+  await currentUser()
   return listSavedConversations()
 }
 

@@ -433,7 +433,8 @@ async function handle(request: IncomingMessage, response: ServerResponse) {
         data: await register(
           input.email,
           input.password,
-          input.displayName,
+          input.username,
+          input.displayName || input.username,
           request,
           response,
         ),
@@ -495,7 +496,7 @@ async function handle(request: IncomingMessage, response: ServerResponse) {
       const db = getDb();
       const user = await db.users.findOne(
         { id: context.userId },
-        { projection: { _id: 0, id: 1, email: 1, displayName: 1, role: 1 } },
+        { projection: { _id: 0, id: 1, email: 1, username: 1, displayName: 1, role: 1 } },
       );
       writeJson(request, response, 200, { data: user });
       return;

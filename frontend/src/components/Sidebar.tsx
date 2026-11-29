@@ -1,11 +1,12 @@
 import { useMemo, useState } from 'react'
-import { Conversation } from '../types'
+import { Conversation, SessionUser } from '../types'
 import { Icon } from './Icon'
 import { Logo } from './Logo'
 
 type Props = {
   conversations: Conversation[]
   activeId: string
+  user: SessionUser | null
   onSelect: (id: string) => void
   onNew: () => void
   onRename: (id: string) => void
@@ -14,7 +15,7 @@ type Props = {
   onClose?: () => void
 }
 
-export function Sidebar({ conversations, activeId, onSelect, onNew, onRename, onDelete, onSettings, onClose }: Props) {
+export function Sidebar({ conversations, activeId, user, onSelect, onNew, onRename, onDelete, onSettings, onClose }: Props) {
   const [query, setQuery] = useState('')
   const filtered = useMemo(() => conversations.filter((item) => item.title.toLowerCase().includes(query.toLowerCase())), [conversations, query])
   const groups = ['Today', 'Yesterday', 'Earlier'] as const
@@ -64,7 +65,7 @@ export function Sidebar({ conversations, activeId, onSelect, onNew, onRename, on
         </div>
         <button className="sidebar-link" onClick={onSettings}><Icon name="settings" size={17} /> Settings</button>
         <button className="sidebar-link" onClick={() => window.alert('Help center opened in a new tab.') }><Icon name="help" size={17} /> Help center <span className="external-arrow">↗</span></button>
-        <div className="profile-row"><div className="avatar">JD</div><div><strong>Jordan Davis</strong><span>jordan@acme.co</span></div><button className="icon-button"><Icon name="more" size={17} /></button></div>
+        <div className="profile-row"><div className="avatar">{(user?.username || user?.displayName || '?').slice(0, 2).toUpperCase()}</div><div><strong>{user?.username || user?.displayName || 'Guest'}</strong><span>{user?.email || ''}</span></div><button className="icon-button" aria-label="Profile options"><Icon name="more" size={17} /></button></div>
       </div>
     </aside>
   )

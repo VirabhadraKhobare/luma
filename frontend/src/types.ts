@@ -1,5 +1,7 @@
 export type Screen = 'landing' | 'auth' | 'chat' | 'settings'
 export type AuthMode = 'login' | 'signup' | 'recovery'
+
+export type SessionUser = { id: string; email: string; username: string | null; displayName: string; role: string }
 export type Theme = 'light' | 'dark'
 
 export type Conversation = {

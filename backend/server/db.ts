@@ -83,6 +83,14 @@ export async function migrate() {
       { email: 1 },
       { unique: true, collation: { locale: "en", strength: 2 } },
     ),
+    c.users.createIndex(
+      { username: 1 },
+      {
+        unique: true,
+        sparse: true,
+        collation: { locale: "en", strength: 2 },
+      },
+    ),
     c.users.createIndex({ googleSubject: 1 }, { sparse: true }),
     c.sessions.createIndex({ userId: 1 }),
     c.sessions.createIndex({ refreshTokenHash: 1 }),

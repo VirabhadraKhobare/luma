@@ -38,12 +38,14 @@ type AuthContext = {
 function publicUser(user: {
   id: string;
   email: string;
+  username?: string;
   displayName: string;
   role: string;
 }) {
   return {
     id: user.id,
     email: user.email,
+    username: user.username || null,
     displayName: user.displayName,
     role: user.role,
   };
@@ -123,30 +125,43 @@ function clearAuthCookies(request: IncomingMessage, response: ServerResponse) {
 export async function register(
   email: string,
   password: string,
+  username: string,
   displayName: string,
   request: IncomingMessage,
   response: ServerResponse,
 ) {
   const db = getDb();
+  // Reject a taken username up front so the form can say which field is wrong.
+  const usernameTaken = await db.users.findOne(
+    { username: username },
+    { collation: { locale: "en", strength: 2 } },
+  );
+  if (usernameTaken)
+    throw new Error("That username is already taken. Please choose another.");
+  const emailTaken = await db.users.findOne(
+    { email: email.toLowerCase() },
+    { collation: { locale: "en", strength: 2 } },
+  );
+  if (emailTaken)
+    throw new Error("An account with that email already exists");
   const passwordHash = await hashPassword(password);
-  let user: UserDoc;
+  const user: UserDoc = {
+    id: randomUUID(),
+    email: email.toLowerCase(),
+    username,
+    displayName: displayName || username,
+    passwordHash,
+    role: "user",
+    status: "active",
+    createdAt: new Date(),
+    updatedAt: new Date(),
+  } as UserDoc;
   try {
-    const document = {
-      id: randomUUID(),
-      email: email.toLowerCase(),
-      displayName,
-      passwordHash,
-      role: "user" as const,
-      status: "active",
-      createdAt: new Date(),
-      updatedAt: new Date(),
-    };
-    await db.users.insertOne(document);
-    user = document;
+    await db.users.insertOne(user as unknown as Record<string, unknown>);
   } catch (error) {
-    // Mongo duplicate key: email is already registered.
+    // Mongo duplicate key: a concurrent registration claimed the same field.
     if ((error as { code?: number }).code === 11000)
-      throw new Error("An account with that email already exists");
+      throw new Error("An account with that email or username already exists");
     throw error;
   }
   await establishSession(user, request, response);

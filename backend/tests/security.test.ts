@@ -13,7 +13,8 @@ test('password hashing is salted and verifies without exposing the password', as
 })
 
 test('registration validation rejects weak and malformed input', () => {
-  assert.throws(() => parseBody(registerSchema, { email: 'bad', password: 'short', displayName: '' }), /Invalid request/)
-  const valid = parseBody(registerSchema, { email: 'user@example.com', password: 'a sufficiently long password', displayName: 'User' })
+  assert.throws(() => parseBody(registerSchema, { email: 'bad', password: 'short', username: 'u', displayName: '' }), /Invalid request/)
+  const valid = parseBody(registerSchema, { email: 'user@example.com', password: 'a sufficiently long password', username: 'user_one', displayName: 'User' })
   assert.equal(valid.email, 'user@example.com')
+  assert.equal(valid.username, 'user_one')
 })
