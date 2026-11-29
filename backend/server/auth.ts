@@ -14,20 +14,32 @@ function cookies(request: IncomingMessage) {
     return [part.slice(0, index).trim(), decodeURIComponent(part.slice(index + 1).trim())]
   }))
 }
-function cookie(name: string, value: string, maxAge: number, httpOnly: boolean) {
-  const flags = [`${name}=${encodeURIComponent(value)}`, 'Path=/', `Max-Age=${maxAge}`, `SameSite=${config.cookieSameSite}`]
-  if (config.cookieSecure) flags.push('Secure')
+// Cross-site auth (Vercel frontend -> Render API) requires the browser to
+// accept and resend session cookies on cross-site XHR, which only works with
+// `SameSite=None; Secure`. Derive that from how the request actually arrived
+// (Render terminates TLS and forwards `x-forwarded-proto=https`), so it is
+// correct on HTTPS deployments and stays lax for plain-HTTP local dev.
+function requestIsHttps(request: IncomingMessage) {
+  if ((request.socket as { encrypted?: boolean }).encrypted) return true
+  const proto = String(request.headers['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase()
+  return proto === 'https'
+}
+function cookie(name: string, value: string, maxAge: number, httpOnly: boolean, secure: boolean) {
+  const flags = [`${name}=${encodeURIComponent(value)}`, 'Path=/', `Max-Age=${maxAge}`, `SameSite=${secure ? 'none' : config.cookieSameSite}`]
+  if (secure) flags.push('Secure')
   if (httpOnly) flags.push('HttpOnly')
   return flags.join('; ')
 }
-function setAuthCookies(response: ServerResponse, refresh: string, csrf: string, access: string) {
-  response.setHeader('Set-Cookie', [cookie('luma_access', access, 900, true), cookie('luma_refresh', refresh, 30 * 86400, true), cookie('luma_csrf', csrf, 30 * 86400, false)])
+function setAuthCookies(request: IncomingMessage, response: ServerResponse, refresh: string, csrf: string, access: string) {
+  const secure = config.cookieSecure || requestIsHttps(request)
+  response.setHeader('Set-Cookie', [cookie('luma_access', access, 900, true, secure), cookie('luma_refresh', refresh, 30 * 86400, true, secure), cookie('luma_csrf', csrf, 30 * 86400, false, secure)])
 }
-function clearAuthCookies(response: ServerResponse) {
-  response.setHeader('Set-Cookie', [cookie('luma_access', '', 0, true), cookie('luma_refresh', '', 0, true), cookie('luma_csrf', '', 0, false)])
+function clearAuthCookies(request: IncomingMessage, response: ServerResponse) {
+  const secure = config.cookieSecure || requestIsHttps(request)
+  response.setHeader('Set-Cookie', [cookie('luma_access', '', 0, true, secure), cookie('luma_refresh', '', 0, true, secure), cookie('luma_csrf', '', 0, false, secure)])
 }
 
-export async function register(email: string, password: string, displayName: string, response: ServerResponse) {
+export async function register(email: string, password: string, displayName: string, request: IncomingMessage, response: ServerResponse) {
   const passwordHash = await hashPassword(password)
   let result
   try {
@@ -36,14 +48,14 @@ export async function register(email: string, password: string, displayName: str
     if ((error as { code?: string }).code === '23505') throw new Error('An account with that email already exists')
     throw error
   }
-  await establishSession(result.rows[0], response)
+  await establishSession(result.rows[0], request, response)
   return publicUser(result.rows[0])
 }
-export async function login(email: string, password: string, response: ServerResponse) {
+export async function login(email: string, password: string, request: IncomingMessage, response: ServerResponse) {
   const result = await query<User & { password_hash: string }>('SELECT id, email, display_name, role, status, password_hash FROM users WHERE lower(email)=lower($1)', [email])
   const user = result.rows[0]
   if (!user || !(await verifyPassword(password, user.password_hash)) || user.status !== 'active') throw new Error('Invalid email or password')
-  await establishSession(user, response)
+  await establishSession(user, request, response)
   return publicUser(user)
 }
 export function googleAuthorizationUrl(state: string) {
@@ -59,7 +71,7 @@ export function googleAuthorizationUrl(state: string) {
   })
   return `https://accounts.google.com/o/oauth2/v2/auth?${params}`
 }
-export async function googleLogin(code: string, response: ServerResponse) {
+export async function googleLogin(code: string, request: IncomingMessage, response: ServerResponse) {
   if (!config.googleClientId || !config.googleClientSecret) throw new Error('Google sign-in is not configured. Set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET on the server.')
   const tokenResponse = await fetch('https://oauth2.googleapis.com/token', {
     method: 'POST',
@@ -89,14 +101,14 @@ export async function googleLogin(code: string, response: ServerResponse) {
     user = result.rows[0]
   }
   if (user.status !== 'active') throw new Error('This account is not active')
-  await establishSession(user, response)
+  await establishSession(user, request, response)
   return publicUser(user)
 }
-async function establishSession(user: User, response: ServerResponse) {
+async function establishSession(user: User, request: IncomingMessage, response: ServerResponse) {
   const refresh = randomToken()
   const csrf = randomToken()
   await query('INSERT INTO sessions(user_id, refresh_token_hash, csrf_token_hash, expires_at) VALUES($1, $2, $3, $4)', [user.id, tokenHash(refresh), csrfHash(csrf), refreshExpiry()])
-  setAuthCookies(response, refresh, csrf, await accessToken(user.id, user.role))
+  setAuthCookies(request, response, refresh, csrf, await accessToken(user.id, user.role))
 }
 export async function refresh(request: IncomingMessage, response: ServerResponse) {
   const refreshToken = cookies(request).luma_refresh
@@ -105,13 +117,13 @@ export async function refresh(request: IncomingMessage, response: ServerResponse
   const user = result.rows[0]
   if (!user || user.status !== 'active') throw new Error('Refresh session is invalid or expired')
   await query('UPDATE sessions SET revoked_at=now() WHERE id=$1', [user.session_id])
-  await establishSession(user, response)
+  await establishSession(user, request, response)
   return publicUser(user)
 }
 export async function logout(request: IncomingMessage, response: ServerResponse) {
   const refreshToken = cookies(request).luma_refresh
   if (refreshToken) await query('UPDATE sessions SET revoked_at=now() WHERE refresh_token_hash=$1', [tokenHash(refreshToken)])
-  clearAuthCookies(response)
+  clearAuthCookies(request, response)
 }
 export async function authenticate(request: IncomingMessage): Promise<AuthContext> {
   const token = cookies(request).luma_access

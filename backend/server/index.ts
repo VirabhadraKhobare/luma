@@ -134,8 +134,8 @@ async function handle(request: IncomingMessage, response: ServerResponse) {
       await query('SELECT 1')
       writeJson(request, response, 200, { ok: true, database: true, providerConfigured: Boolean(provider), searchConfigured: Boolean(config.tavilyKey) }); return
     }
-    if (request.method === 'POST' && request.url === '/api/auth/register') { const input = parseBody(registerSchema, await body(request)); writeJson(request, response, 201, { data: await register(input.email, input.password, input.displayName, response) }); return }
-    if (request.method === 'POST' && request.url === '/api/auth/login') { const input = parseBody(loginSchema, await body(request)); writeJson(request, response, 200, { data: await login(input.email, input.password, response) }); return }
+    if (request.method === 'POST' && request.url === '/api/auth/register') { const input = parseBody(registerSchema, await body(request)); writeJson(request, response, 201, { data: await register(input.email, input.password, input.displayName, request, response) }); return }
+    if (request.method === 'POST' && request.url === '/api/auth/login') { const input = parseBody(loginSchema, await body(request)); writeJson(request, response, 200, { data: await login(input.email, input.password, request, response) }); return }
     if (request.method === 'GET' && request.url === '/api/auth/google') {
       const state = randomUUID()
       response.setHeader('Set-Cookie', `luma_google_state=${encodeURIComponent(state)}; Path=/api/auth/google; Max-Age=600; SameSite=Lax${config.cookieSecure ? '; Secure' : ''}; HttpOnly`)
@@ -147,7 +147,7 @@ async function handle(request: IncomingMessage, response: ServerResponse) {
       if (!state || state !== url.searchParams.get('state')) throw new Error('Google sign-in state validation failed')
       const code = url.searchParams.get('code')
       if (!code) throw new Error('Google did not return an authorization code')
-      await googleLogin(code, response)
+      await googleLogin(code, request, response)
       redirect(response, `${config.allowedOrigin}/?auth=success`); return
     }
     if (request.method === 'POST' && request.url === '/api/auth/refresh') { writeJson(request, response, 200, { data: await refresh(request, response) }); return }

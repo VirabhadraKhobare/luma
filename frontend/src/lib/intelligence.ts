@@ -7,6 +7,32 @@ function csrfToken() {
   return document.cookie.split('; ').find((item) => item.startsWith('luma_csrf='))?.slice('luma_csrf='.length) || ''
 }
 
+// When the short-lived access cookie has expired (15 min) but the refresh
+// cookie is still valid, a request can 401 once. Retry it a single time after
+// rotating the session via /api/auth/refresh before giving up.
+let refreshPromise: Promise<boolean> | null = null
+async function ensureSession(): Promise<boolean> {
+  refreshPromise = refreshPromise || fetch(apiUrl('/api/auth/refresh'), { method: 'POST', credentials: 'include' }).then((r) => r.ok).catch(() => false).finally(() => { refreshPromise = null })
+  return refreshPromise
+}
+
+async function authedFetch(path: string, init: RequestInit = {}): Promise<Response> {
+  let response = await fetch(apiUrl(path), { ...init, credentials: 'include' })
+  if (response.status === 401 && (await ensureSession())) response = await fetch(apiUrl(path), { ...init, credentials: 'include' })
+  return response
+}
+
+export async function authedJson<T>(path: string, init: RequestInit = {}, fallbackMessage = 'Request failed'): Promise<T> {
+  const response = await authedFetch(path, init)
+  if (!response.ok) {
+    const body = await response.json().catch(() => ({})) as { error?: { message?: string } }
+    if (response.status === 401) throw new Error('Your session expired. Please sign in again.')
+    throw new Error(body.error?.message || fallbackMessage)
+  }
+  const result = await response.json() as { data: T }
+  return result.data
+}
+
 export async function streamAssistant(message: string, conversationId: string | undefined, onToken: (token: string) => void, onMeta: (meta: StreamResult) => void) {
   const response = await fetch(apiUrl('/api/chat'), { method: 'POST', credentials: 'include', headers: { 'content-type': 'application/json', 'x-csrf-token': csrfToken() }, body: JSON.stringify({ message, conversationId }) })
   if (!response.ok) {
@@ -44,34 +70,26 @@ export type SavedMessage = { role: string; content: string; created_at: string }
 export type SavedConversationDetail = { id: string; title: string; messages: SavedMessage[] }
 
 export async function getConversation(id: string): Promise<SavedConversationDetail> {
-  const response = await fetch(apiUrl(`/api/conversations/${encodeURIComponent(id)}/messages`), { credentials: 'include' })
-  if (!response.ok) throw new Error('Unable to load this conversation')
-  const result = await response.json() as { data?: SavedConversationDetail }
-  if (!result.data) throw new Error('Unable to load this conversation')
-  return result.data
+  return authedJson<SavedConversationDetail>(`/api/conversations/${encodeURIComponent(id)}/messages`, {}, 'Unable to load this conversation')
 }
 
 export async function renameConversation(id: string, title: string): Promise<SavedConversation | undefined> {
-  const response = await fetch(apiUrl(`/api/conversations/${encodeURIComponent(id)}`), { method: 'PATCH', credentials: 'include', headers: { 'content-type': 'application/json', 'x-csrf-token': csrfToken() }, body: JSON.stringify({ title }) })
-  if (!response.ok) throw new Error('Unable to rename this conversation')
-  const result = await response.json() as { data?: SavedConversation }
-  return result.data
+  return authedJson<SavedConversation>(`/api/conversations/${encodeURIComponent(id)}`, { method: 'PATCH', headers: { 'content-type': 'application/json', 'x-csrf-token': csrfToken() }, body: JSON.stringify({ title }) }, 'Unable to rename this conversation')
 }
 
 export async function deleteConversation(id: string): Promise<void> {
-  const response = await fetch(apiUrl(`/api/conversations/${encodeURIComponent(id)}`), { method: 'DELETE', credentials: 'include', headers: { 'x-csrf-token': csrfToken() } })
-  if (!response.ok) throw new Error('Unable to delete this conversation')
+  const response = await authedFetch(`/api/conversations/${encodeURIComponent(id)}`, { method: 'DELETE', headers: { 'x-csrf-token': csrfToken() } })
+  if (!response.ok && response.status !== 204) {
+    const body = await response.json().catch(() => ({})) as { error?: { message?: string } }
+    throw new Error(body.error?.message || 'Unable to delete this conversation')
+  }
 }
 
 export async function sessionStatus(): Promise<SavedConversation[]> {
-  const me = await fetch(apiUrl('/api/auth/me'), { credentials: 'include' })
-  if (!me.ok) throw new Error('Not signed in')
+  await authedJson<unknown>('/api/auth/me', {}, 'Not signed in')
   return listSavedConversations()
 }
 
 export async function listSavedConversations(): Promise<SavedConversation[]> {
-  const response = await fetch(apiUrl('/api/conversations'), { credentials: 'include' })
-  if (!response.ok) throw new Error('Unable to load saved conversations')
-  const result = await response.json() as { data?: SavedConversation[] }
-  return result.data || []
+  return authedJson<SavedConversation[]>('/api/conversations', {}, 'Unable to load saved conversations')
 }
