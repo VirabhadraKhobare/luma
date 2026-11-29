@@ -23,6 +23,8 @@ export const config = {
   nodeEnv: process.env.NODE_ENV || "development",
   databaseUrl: process.env.DATABASE_URL || "",
   databaseSsl: process.env.DATABASE_SSL === "true",
+  mongoUri: process.env.MONGODB_URI || process.env.DATABASE_URL || "",
+  mongoDatabase: process.env.MONGODB_DB || "luma",
   sessionSecret:
     process.env.NODE_ENV === "production"
       ? required("SESSION_SECRET")
