@@ -848,7 +848,14 @@ async function start() {
     throw new Error(
       "Production requires MONGODB_URI, SESSION_SECRET of at least 32 characters, and COOKIE_SECURE=true",
     );
-  await import("./db").then((db) => db.migrate());
+  const db = await import("./db");
+  await db.migrate();
+  console.log(
+    JSON.stringify({
+      event: "mongo_connected",
+      database: config.mongoDatabase,
+    }),
+  );
   const server = createServer(handle);
   server.on("error", (error: NodeJS.ErrnoException) => {
     if (error.code === "EADDRINUSE") {
